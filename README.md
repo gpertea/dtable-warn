@@ -35,3 +35,6 @@ DATATABLE_WARN_SCOPE_CONFLICTS=caller Rscript -e 'options(warn=2); source("datat
 git clone --depth 1 https://github.com/Rdatatable/data.table.git /tmp/data.table-scope-pr
 git -C /tmp/data.table-scope-pr apply --check "$(pwd)/patches/data.table-warn-scope-conflicts.patch"
 ```
+
+For a full manual build and temporary load workflow, see
+`docs/testing-patched-data.table.md`.
