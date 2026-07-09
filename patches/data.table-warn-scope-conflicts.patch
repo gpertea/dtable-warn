@@ -1,0 +1,141 @@
+diff --git a/NEWS.md b/NEWS.md
+index 120ec17..e563ec1 100644
+--- a/NEWS.md
++++ b/NEWS.md
+@@ -34,6 +34,8 @@
+ 
+ 7. Rows can now be deleted by reference using `DT[i, .ROW := NULL]`, avoiding a full copy of the table for large row-removal operations, [#635](https://github.com/Rdatatable/data.table/issues/635). This has been one of data.table's most requested features. Target rows must be selected with the `i` expression, `by`/`keyby` are not supported, and keys/indices are cleared after deletion. The new experimental helper `setallocrow()` prepares columns for by-reference row operations. Thanks @arunsrinivasan for the feature request, @ben-schwen for the implementation, and @aitap for review and assistance.
+ 
++8. `options(datatable.warn.scope.conflicts=)` adds an opt-in debugging aid for detecting symbols in `DT[...]` that are both column names and caller-scope variables. `TRUE` or `"caller"` checks `i` and `by`/`keyby` against the immediate caller scope; `"search"` also checks inherited caller scopes and `j`. The default is `FALSE`, preserving existing behavior.
++
+ ### BUG FIXES
+ 
+ 1. `fread()` with `skip=0` and `(header=TRUE|FALSE)` no longer skips the first row when it has fewer fields than subsequent rows, [#7463](https://github.com/Rdatatable/data.table/issues/7463). Thanks @emayerhofer for the report and @ben-schwen for the fix.
+diff --git a/R/data.table.R b/R/data.table.R
+index f1eae31..09457aa 100644
+--- a/R/data.table.R
++++ b/R/data.table.R
+@@ -7,6 +7,31 @@ dim.data.table = function(x)
+ methods::setPackageName("data.table",.global)
+ .global$print = ""
+ 
++.scope_conflict_mode = function() {
++  opt = getOption("datatable.warn.scope.conflicts", FALSE)
++  if (isFALSE(opt) || is.null(opt)) return(NULL)
++  if (isTRUE(opt)) return("caller")
++  if (is.character(opt) && length(opt)==1L && opt %chin% c("caller", "search")) return(opt)
++  warningf("Option datatable.warn.scope.conflicts must be FALSE, TRUE, 'caller', or 'search'; ignoring")
++  NULL
++}
++
++.check_scope_conflicts = function(expr, arg, names_x, caller, mode) {
++  if (is.null(mode) || is.null(expr)) return(invisible())
++  if (arg=="j" && mode!="search") return(invisible())
++  syms = intersect(all.vars(expr, functions=FALSE), names_x)
++  if (!length(syms)) return(invisible())
++  has = vapply_1b(syms, exists, envir=caller, inherits=mode=="search")
++  if (!any(has)) return(invisible())
++  conflicts = syms[has]
++  warningf(
++    "data.table scope conflict in %s: symbol(s) %s are both column names and caller-scope variables in expression %s. Bare names inside DT[...] resolve to columns; rename caller variables or use env= for programming.",
++    arg,
++    brackify(conflicts),
++    brackify(paste(deparse(expr, width.cutoff=200L), collapse=" "))
++  )
++}
++
+ # NB: if adding to/editing this list, be sure to do the following:
+ #   (1) add to man/special-symbols.Rd
+ #   (2) export() in NAMESPACE
+@@ -573,6 +598,8 @@ replace_dot_alias = function(e) {
+   byjoin = !is.null(by) && is.symbol(bysub) && bysub==".EACHI"
+   naturaljoin = FALSE
+   names_x = names(x)
++  scope_conflict_mode = if (is.null(env)) .scope_conflict_mode() else NULL
++  .check_scope_conflicts(bysub, if (keyby) "keyby" else "by", names_x, parent.frame(), scope_conflict_mode)
+   if (missing(i) && !missing(on)) {
+     on_tmp = eval.parent(.massagei(substitute(on)))
+     if (!is.list(on_tmp) || !length(names(on_tmp))) {
+@@ -637,6 +664,7 @@ replace_dot_alias = function(e) {
+   }
+   if (!missing(j)) {
+     jsub = replace_dot_alias(jsub)
++    .check_scope_conflicts(jsub, "j", names_x, parent.frame(), scope_conflict_mode)
+     root = root_name(jsub)
+     # exclude '..1' etc. for #5460
+     av = grepv("^[.][.](?:[.]|[0-9]+)$", all.vars(jsub), invert=TRUE)
+@@ -726,6 +754,7 @@ replace_dot_alias = function(e) {
+     }
+   }
+   if (!missing(i)) {
++    .check_scope_conflicts(isub, "i", names_x, parent.frame(), scope_conflict_mode)
+     xo = NULL
+     if (identical(isub, NA)) {
+       # only possibility *isub* can be NA (logical) is the symbol NA itself; i.e. DT[NA]
+diff --git a/R/onLoad.R b/R/onLoad.R
+index 46a9826..af6d494 100644
+--- a/R/onLoad.R
++++ b/R/onLoad.R
+@@ -94,6 +94,7 @@
+     datatable.join.many=TRUE,           # mergelist, [.data.table #4383 #914
+     datatable.dfdispatchwarn=TRUE,      # not a function argument
+     datatable.warnredundantby=TRUE,     # not a function argument
++    datatable.warn.scope.conflicts=FALSE,# not a function argument
+     datatable.alloccol=1024L,           # argument 'n' of alloc.col. Over-allocate 1024 spare column slots
+     datatable.auto.index=TRUE,          # DT[col=="val"] to auto add index so 2nd time faster
+     datatable.use.index=TRUE,           # global switch to address #1422
+diff --git a/inst/tests/tests.Rraw b/inst/tests/tests.Rraw
+index 80df54b..40d8c2d 100644
+--- a/inst/tests/tests.Rraw
++++ b/inst/tests/tests.Rraw
+@@ -392,6 +392,33 @@ test(79.1, TESTDT[,colsVar], error="column name 'colsVar' is not found")
+ test(79.2, TESTDT[,colsVar,with=FALSE], ans<-data.table(b=c("e","e","f","f","i","i","b"),v=1:7))
+ test(79.3, TESTDT[, ..colsVar], ans)
+ 
++old_scope_conflicts = options(datatable.warn.scope.conflicts="caller")
++DT_scope = data.table(a=1:3, b=4:6)
++DT_scope_keyed = copy(DT_scope)
++setkey(DT_scope_keyed, a)
++DT_scope_mixed = data.table(price=1:3, fare_code=c(2L, 2L, 3L))
++DT_scope_country = data.table(country_id=c("us", "ca"), country_name=c("United States", "Canada"))
++a = 2L
++fare_code = 2L
++country_id = "ca"
++threshold = 2L
++test(79.4, DT_scope[a == a], DT_scope, warning="scope conflict in i.*a.*a == a")
++test(79.5, DT_scope[a %in% a], DT_scope, warning="scope conflict in i.*a.*a %in% a")
++test(79.6, DT_scope_keyed[J(a)], DT_scope_keyed, warning="scope conflict in i.*a.*J\\(a\\)")
++test(79.7, DT_scope[, sum(b), by=a], data.table(a=1:3, V1=4:6), warning="scope conflict in by.*a")
++test(79.8, DT_scope[col == val, env=list(col=as.name("a"), val=a)], DT_scope[2L])
++test(79.85, DT_scope_mixed[price == fare_code], data.table(price=2:3, fare_code=2:3), warning="scope conflict in i.*fare_code")
++test(79.86, DT_scope_country[DT_scope_country[["country_id"]] == country_id, country_name][1L], "United States", warning="scope conflict in i.*country_id")
++rm(a)
++test(79.9, DT_scope[a > threshold], DT_scope[3L])
++a = 2L
++test(79.91, local({
++  old_scope_search = options(datatable.warn.scope.conflicts="search")
++  on.exit(options(old_scope_search))
++  DT_scope[, .(a)]
++}), data.table(a=1:3), warning="scope conflict in j.*a")
++options(old_scope_conflicts)
++
+ 
+ # works in test.data.table, but not eval(body(test.data.table)) when in R CMD check ... test(81, TESTDT[1:2,c(a,b)], factor(c("a","c","e","e")))
+ # It is expected the above to be common source of confusion. c(a,b) is evaluated within
+diff --git a/man/data.table-options.Rd b/man/data.table-options.Rd
+index 439e88e..efa675b 100644
+--- a/man/data.table-options.Rd
++++ b/man/data.table-options.Rd
+@@ -102,6 +102,12 @@
+       \code{data.table} status messages, including the startup message.}
+     \item{\code{datatable.verbose}}{A logical, default \code{FALSE}. If \code{TRUE}, \code{data.table} will
+       print detailed diagnostic information as it processes a query.}
++    \item{\code{datatable.warn.scope.conflicts}}{A logical or character string, default \code{FALSE}.
++      If \code{TRUE} or \code{"caller"}, \code{data.table} warns when symbols in \code{i}
++      or \code{by}/\code{keyby} are both column names and variables in the immediate caller scope.
++      If \code{"search"}, inherited caller scopes are checked too and \code{j} expressions are also
++      checked. This is a debugging aid for code where caller variables may accidentally reuse
++      column names.}
+     \item{\code{datatable.enlist}}{Experimental feature. Default is \code{NULL}. If set to a function
+       (e.g., \code{list}), the \code{j} expression can return a \code{list}, which will then
+       be "enlisted" into columns in the result.}
