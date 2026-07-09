@@ -344,6 +344,88 @@ we automate.
 
 ## 9. Automating the Same Checks
 
+After the manual show-and-tell, the same workflow can be turned into a shell
+script. The local script in this repository:
+
+```text
+scripts/test_patch_locally.sh
+```
+
+does the repeatable part for us:
+
+- removes old scratch source and library paths
+- clones current `Rdatatable/data.table`
+- checks that the patch applies
+- applies the patch
+- installs the patched package into `/tmp/dtlib-scope`
+- confirms R loads that patched package
+- runs this repository's diagnostic self-test
+- runs the small example script
+- optionally runs full package build/check
+
+Run the smoke test:
+
+```bash
+cd ~/work/dtable-warn
+bash scripts/test_patch_locally.sh
+```
+
+Run the heavier package check:
+
+```bash
+RUN_FULL_CHECK=1 bash scripts/test_patch_locally.sh
+```
+
+The heavier check performs:
+
+```bash
+R CMD build .
+R CMD check data.table_*.tar.gz
+```
+
+That mirrors the upstream first-time PR instructions at a practical level, but
+it can take longer and may need more local system tools.
+
+If you want to use different scratch paths:
+
+```bash
+DT_SCOPE_SRC=/tmp/my-dt-src DT_SCOPE_LIB=/tmp/my-dt-lib bash scripts/test_patch_locally.sh
+```
+
+## 10. How Upstream Expects Tests
+
+The official `data.table` contribution guide says unit tests primarily live in:
+
+```text
+inst/tests/tests.Rraw
+```
+
+For a pull request, the important testing expectations are:
+
+- add one or more tests for every new feature or bug fix
+- for a bug fix, include a minimal example of the problem
+- check that the new test fails before the fix, not only that it passes after
+  the fix
+- use test numbers that are new relative to current `master`
+- run the package tests after installing the branch
+- preferably run `R CMD check` on a package tarball from `R CMD build`
+
+For this patch, the tests added to `inst/tests/tests.Rraw` exercise:
+
+- `DT[a == a]`
+- `DT[a %in% a]`
+- `DT[J(a)]`
+- `by = a`
+- a mixed-symbol filter
+- a lookup-table collision
+- a safe non-column caller variable
+- `env=`
+- strict `j` mode
+
+That is the automated version of the interactive demo.
+
+## 11. Local Repository Checks
+
 The repository includes a local self-test:
 
 ```bash
@@ -377,7 +459,7 @@ Rscript ./check_datatable_scoping.R
 The static precheck is only a heuristic. Runtime tests are stronger because only
 the live table knows its column names.
 
-## 10. Optional: Run data.table's Test File
+## 12. Optional: Run data.table's Test File
 
 The upstream contribution guide asks contributors to add tests in:
 
@@ -403,7 +485,7 @@ This can take longer and may require more local system dependencies. For a club
 meeting, the focused manual and scripted checks above are usually enough to
 teach the workflow.
 
-## 11. Returning to the Official Package
+## 13. Returning to the Official Package
 
 If you used `R_LIBS_USER=/tmp/dtlib-scope`, cleanup is simple.
 
@@ -428,7 +510,7 @@ Important rule: do not try to switch between official and patched `data.table`
 inside the same R session after `data.table` has already loaded. Start a fresh
 R session.
 
-## 12. Where Would We Submit This?
+## 14. Where Would We Submit This?
 
 Submit a `data.table` patch to the official GitHub repository:
 
@@ -448,7 +530,10 @@ The `data.table` contribution guide says, in summary:
 - use one issue or PR for one purpose
 - a self-contained PR can be acceptable without a prior issue, but an issue is
   useful if the idea needs discussion
+- PR status must be passing before maintainers start review
 - new features or bug fixes need tests in `inst/tests/tests.Rraw`
+- new tests should be checked against current development code to confirm they
+  fail without the fix
 - non-trivial changes need a NEWS entry
 - PRs should target the `master` branch
 - first-time contributors usually work from a fork
@@ -460,7 +545,25 @@ use code assistants unless they can evaluate licensing and cite assistance
 properly. For a real submission, a human contributor should review, understand,
 own, and cite the patch according to the upstream rules.
 
-## 13. Suggested Pull Request Workflow
+The tutorial repository itself is not a valid upstream PR branch. It contains
+meeting notes, scripts, examples, and explanatory files. A real PR branch should
+be made in a `data.table` fork or clone, and should include only files that
+belong to the upstream package.
+
+For this patch, the clean upstream branch changes only:
+
+```text
+NEWS.md
+R/data.table.R
+R/onLoad.R
+inst/tests/tests.Rraw
+man/data.table-options.Rd
+```
+
+The meeting Markdown files, helper wrapper, local scanner, and tutorial scripts
+should not be included in the upstream PR.
+
+## 15. Suggested Pull Request Workflow
 
 For a real PR, use your own fork:
 
@@ -508,7 +611,28 @@ The PR description should explain:
 - what manual checks you ran
 - what automated checks you ran
 
-## 14. Meeting Wrap-Up
+## 16. Sources Checked for This Meeting
+
+- `data.table` contribution guide:
+  `https://github.com/Rdatatable/data.table/blob/master/.github/CONTRIBUTING.md`
+- `data.table` repository and README:
+  `https://github.com/Rdatatable/data.table`
+- R's "Writing R Extensions" manual:
+  `https://cran.r-project.org/doc/manuals/r-release/R-exts.html`
+
+Key points from those sources:
+
+- `data.table` accepts code changes through GitHub issues and pull requests.
+- CRAN is a release distribution channel, not the place where outside
+  contributors submit patch files.
+- `data.table` stores its core package tests in `inst/tests/tests.Rraw`.
+- The upstream guide asks PR authors to test that new tests fail before the fix.
+- The upstream guide recommends `R CMD build` and `R CMD check` for package-level
+  validation.
+- R's own extension manual describes `R CMD INSTALL`, `R CMD build`, and
+  package checks as the standard source-package operations.
+
+## 17. Meeting Wrap-Up
 
 Key takeaways:
 
